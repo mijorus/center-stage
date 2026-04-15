@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Center Stage</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    #controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      z-index: 10;
+      transition: opacity 0.4s ease, transform 0.4s ease;
+      flex-shrink: 0;
+    }
+
+    body.fullscreen-active #controls {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      border-bottom: none;
+    }
+
+    body.fullscreen-active.ui-hidden #controls {
+      opacity: 0;
+      transform: translateY(-100%);
+      pointer-events: none;
+    }
+
+    #title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+      white-space: nowrap;
+    }
+
+    #title span {
+      color: rgba(255,255,255,0.45);
+      font-weight: 400;
+    }
+
+    .spacer { flex: 1; }
+
+    select#cameraSelect {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.15);
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      outline: none;
+      max-width: 220px;
+      transition: border-color 0.2s;
+    }
+
+    select#cameraSelect:hover { border-color: rgba(255,255,255,0.35); }
+    select#cameraSelect option { background: #1a1a1a; }
+
+    .btn {
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.15);
+      color: #fff;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.2s, border-color 0.2s;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.3); }
+    .btn:active { background: rgba(255,255,255,0.25); }
+
+    #status-badge {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.1);
+      white-space: nowrap;
+      color: rgba(255,255,255,0.5);
+    }
+
+    #status-badge.tracking {
+      background: rgba(52,199,89,0.15);
+      border-color: rgba(52,199,89,0.4);
+      color: #34c759;
+    }
+
+    #status-badge.loading {
+      background: rgba(255,159,10,0.15);
+      border-color: rgba(255,159,10,0.4);
+      color: #ff9f0a;
+    }
+
+    #canvas-container {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: #111;
+    }
+
+    #output {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    #video { display: none; }
+
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: rgba(0,0,0,0.7);
+      font-size: 15px;
+      color: rgba(255,255,255,0.7);
+      text-align: center;
+      padding: 24px;
+      transition: opacity 0.3s;
+    }
+
+    #overlay.hidden { opacity: 0; pointer-events: none; }
+
+    #overlay .loader {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(255,255,255,0.15);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="controls">
+    <div id="title">Center <span>Stage</span></div>
+    <div class="spacer"></div>
+    <div id="status-badge" class="loading">Loading model…</div>
+    <select id="cameraSelect" disabled>
+      <option>Select camera…</option>
+    </select>
+    <button class="btn" id="fullscreenBtn">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+        <path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+      </svg>
+      Fullscreen
+    </button>
+  </div>
+
+  <div id="canvas-container">
+    <canvas id="output"></canvas>
+    <div id="overlay">
+      <div class="loader"></div>
+      <div id="overlay-text">Loading face detection model…</div>
+    </div>
+  </div>
+
+  <video id="video" autoplay playsinline muted></video>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.21.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.1.0/dist/blazeface.min.umd.min.js"></script>
+  <script>
+    const video        = document.getElementById('video');
+    const canvas       = document.getElementById('output');
+    const ctx          = canvas.getContext('2d');
+    const overlay      = document.getElementById('overlay');
+    const overlayText  = document.getElementById('overlay-text');
+    const statusBadge  = document.getElementById('status-badge');
+    const cameraSelect = document.getElementById('cameraSelect');
+    const fullscreenBtn= document.getElementById('fullscreenBtn');
+    const container    = document.getElementById('canvas-container');
+
+    // ── Configuration ─────────────────────────────────────────────────────────
+    const DETECTION_INTERVAL_MS = 2500;   // how often to run face detection
+    const LERP_SPEED            = 0.01;  // smoothing (lower = smoother/slower)
+    const TARGET_LERP_SPEED     = 0.02;  // how fast the target itself eases to new detections
+    const FACE_PADDING_FACTOR   = 0.70;  // padding around face (fraction of face size)
+    const FACE_TIMEOUT_MS       = 4000;  // ms before zooming back out after face lost
+    const MIN_CROP_FRACTION     = 0.1;  // min crop as fraction of video dimension (limits max zoom)
+
+    // ── State ──────────────────────────────────────────────────────────────────
+    let model           = null;
+    let stream          = null;
+    let currentView     = null; // { x, y, w, h } in video pixel coords
+    let targetView      = null; // raw target from detection
+    let smoothedTarget  = null; // intermediate target, lerped toward raw target
+    let lastDetectionTs = 0;
+    let faceLastSeenTs  = 0;
+    let isDetecting     = false;
+    let rafId           = null;
+
+    // ── Helpers ────────────────────────────────────────────────────────────────
+    function lerp(a, b, t) { return a + (b - a) * t; }
+
+    function resizeCanvas() {
+      const rect = container.getBoundingClientRect();
+      canvas.width  = rect.width;
+      canvas.height = rect.height;
+    }
+
+    // Returns a crop of the video that fills the canvas without distortion (cover).
+    function fullFrameView(vw, vh) {
+      const canvasAspect = canvas.width / canvas.height;
+      const videoAspect  = vw / vh;
+      if (videoAspect > canvasAspect) {
+        // video is wider — crop the sides
+        const w = vh * canvasAspect;
+        return { x: (vw - w) / 2, y: 0, w, h: vh };
+      } else {
+        // video is taller — crop top/bottom
+        const h = vw / canvasAspect;
+        return { x: 0, y: (vh - h) / 2, w: vw, h };
+      }
+    }
+
+    // ── Face detection ─────────────────────────────────────────────────────────
+    async function detectFace() {
+      if (!model || video.readyState < 2 || isDetecting) return null;
+      isDetecting = true;
+      try {
+        const predictions = await model.estimateFaces(video, false /* returnTensors */);
+        if (!predictions.length) return null;
+        // pick highest-confidence face
+        const best = predictions.reduce((a, b) =>
+          (b.probability?.[0] ?? 0) > (a.probability?.[0] ?? 0) ? b : a
+        );
+        const [x1, y1] = best.topLeft;
+        const [x2, y2] = best.bottomRight;
+        return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      } catch (e) {
+        return null;
+      } finally {
+        isDetecting = false;
+      }
+    }
+
+    // ── Compute target crop ────────────────────────────────────────────────────
+    function computeTargetView(face, vw, vh) {
+      const canvasAspect = canvas.width / canvas.height;
+
+      const pad   = Math.max(face.w, face.h) * FACE_PADDING_FACTOR;
+      const cx    = face.x + face.w / 2;
+      const cy    = face.y + face.h / 2;
+
+      let cropH = face.h + pad * 2;
+      let cropW = cropH * canvasAspect;
+
+      // enforce minimum crop (prevent zooming in too aggressively)
+      cropW = Math.max(cropW, vw * MIN_CROP_FRACTION);
+      cropH = Math.max(cropH, vh * MIN_CROP_FRACTION);
+
+      // re-enforce aspect ratio after clamping
+      if (cropW / cropH > canvasAspect) {
+        cropH = cropW / canvasAspect;
+      } else {
+        cropW = cropH * canvasAspect;
+      }
+
+      // clamp to video size
+      if (cropW > vw) { cropW = vw; cropH = vw / canvasAspect; }
+      if (cropH > vh) { cropH = vh; cropW = vh * canvasAspect; }
+
+      let x = cx - cropW / 2;
+      let y = cy - cropH / 2;
+      x = Math.max(0, Math.min(vw - cropW, x));
+      y = Math.max(0, Math.min(vh - cropH, y));
+
+      return { x, y, w: cropW, h: cropH };
+    }
+
+    // ── Render loop ────────────────────────────────────────────────────────────
+    async function render(timestamp) {
+      rafId = requestAnimationFrame(render);
+
+      if (video.readyState < 2) return;
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return;
+
+      // init view to full frame
+      if (!currentView) {
+        currentView    = fullFrameView(vw, vh);
+        targetView     = { ...currentView };
+        smoothedTarget = { ...currentView };
+      }
+
+      // run detection on interval
+      if (timestamp - lastDetectionTs > DETECTION_INTERVAL_MS) {
+        lastDetectionTs = timestamp;
+        detectFace().then(face => {
+          if (face) {
+            faceLastSeenTs = performance.now();
+            updateStatus(true);
+            const t = computeTargetView(face, vw, vh);
+            if (t) targetView = t;
+          } else {
+            if (performance.now() - faceLastSeenTs > FACE_TIMEOUT_MS) {
+              updateStatus(false);
+              targetView = fullFrameView(vw, vh);
+            }
+          }
+        });
+      }
+
+      // two-stage smooth: raw target → smoothedTarget → currentView
+      smoothedTarget.x = lerp(smoothedTarget.x, targetView.x, TARGET_LERP_SPEED);
+      smoothedTarget.y = lerp(smoothedTarget.y, targetView.y, TARGET_LERP_SPEED);
+      smoothedTarget.w = lerp(smoothedTarget.w, targetView.w, TARGET_LERP_SPEED);
+      smoothedTarget.h = lerp(smoothedTarget.h, targetView.h, TARGET_LERP_SPEED);
+
+      currentView.x = lerp(currentView.x, smoothedTarget.x, LERP_SPEED);
+      currentView.y = lerp(currentView.y, smoothedTarget.y, LERP_SPEED);
+      currentView.w = lerp(currentView.w, smoothedTarget.w, LERP_SPEED);
+      currentView.h = lerp(currentView.h, smoothedTarget.h, LERP_SPEED);
+
+      // draw cropped frame
+      ctx.drawImage(
+        video,
+        currentView.x, currentView.y, currentView.w, currentView.h,
+        0, 0, canvas.width, canvas.height
+      );
+    }
+
+    // ── Status badge ───────────────────────────────────────────────────────────
+    let lastTrackingState = null;
+    function updateStatus(tracking) {
+      if (tracking === lastTrackingState) return;
+      lastTrackingState = tracking;
+      if (tracking) {
+        statusBadge.textContent = '● Tracking';
+        statusBadge.className = 'tracking';
+      } else {
+        statusBadge.textContent = '○ No face';
+        statusBadge.className = '';
+      }
+    }
+
+    // ── Camera ─────────────────────────────────────────────────────────────────
+    async function startCamera(deviceId = null) {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+      currentView    = null;
+      targetView     = null;
+      smoothedTarget = null;
+
+      const constraints = {
+        video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+                        : { width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false
+      };
+
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = stream;
+      await video.play();
+
+      overlay.classList.add('hidden');
+      requestAnimationFrame(render);
+    }
+
+    async function populateCameraList(currentDeviceId) {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cameras = devices.filter(d => d.kind === 'videoinput');
+
+      cameraSelect.innerHTML = '';
+      cameras.forEach((cam, i) => {
+        const opt = document.createElement('option');
+        opt.value = cam.deviceId;
+        opt.textContent = cam.label || `Camera ${i + 1}`;
+        if (cam.deviceId === currentDeviceId) opt.selected = true;
+        cameraSelect.appendChild(opt);
+      });
+      cameraSelect.disabled = false;
+    }
+
+    // ── Fullscreen ─────────────────────────────────────────────────────────────
+    let uiHideTimer = null;
+
+    function showUI() {
+      document.body.classList.remove('ui-hidden');
+      clearTimeout(uiHideTimer);
+      if (document.fullscreenElement) {
+        uiHideTimer = setTimeout(() => {
+          document.body.classList.add('ui-hidden');
+        }, 2500);
+      }
+    }
+
+    fullscreenBtn.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen();
+      } else {
+        document.exitFullscreen();
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      const isFs = !!document.fullscreenElement;
+      document.body.classList.toggle('fullscreen-active', isFs);
+      if (isFs) {
+        fullscreenBtn.innerHTML = `
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/>
+            <path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>
+          </svg>
+          Exit`;
+        showUI();
+      } else {
+        document.body.classList.remove('ui-hidden');
+        clearTimeout(uiHideTimer);
+        fullscreenBtn.innerHTML = `
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+            <path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+          </svg>
+          Fullscreen`;
+      }
+      resizeCanvas();
+    });
+
+    document.addEventListener('mousemove', showUI);
+    document.addEventListener('keydown', showUI);
+
+    cameraSelect.addEventListener('change', () => {
+      startCamera(cameraSelect.value);
+    });
+
+    window.addEventListener('resize', () => {
+      resizeCanvas();
+      currentView = null;
+    });
+
+    // ── Boot ───────────────────────────────────────────────────────────────────
+    (async () => {
+      resizeCanvas();
+
+      try {
+        overlayText.textContent = 'Loading face detection model…';
+        model = await blazeface.load();
+
+        overlayText.textContent = 'Requesting camera access…';
+        statusBadge.textContent = 'Starting…';
+
+        await startCamera();
+
+        const activeTrack = stream.getVideoTracks()[0];
+        const deviceId    = activeTrack?.getSettings()?.deviceId;
+        await populateCameraList(deviceId);
+
+        statusBadge.textContent = '○ No face';
+        statusBadge.className = '';
+      } catch (err) {
+        overlayText.textContent = `Error: ${err.message}`;
+        document.querySelector('#overlay .loader').style.display = 'none';
+        statusBadge.textContent = 'Error';
+        statusBadge.className = '';
+        console.error(err);
+      }
+    })();
+  </script>
+</body>
+</html>
